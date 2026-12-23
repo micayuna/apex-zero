@@ -385,7 +385,7 @@ const ledMats=[],ledGlows=[];
  post.position.set(p.x,p.y+.55,p.z);scene.add(post)});
 // ERS item cells (pickups)
 const items=[];
-[.13,.30,.46,.63,.79,.93].forEach(u=>{[-3.4,0,3.4].forEach((off,k)=>{if((u*100+k)%2)return;
+[.13,.30,.46,.63,.79,.93,.975].forEach(u=>{[-3.4,0,3.4].forEach((off,k)=>{if((Math.round(u*100)+k)%2)return;
  const s=sampleAt(u),p=s.pos.clone().addScaledVector(s.nor,off);
  const grp=new THREE.Group();grp.position.set(p.x,p.y+.75,p.z);
  const core=new THREE.Mesh(new THREE.OctahedronGeometry(.42),
@@ -877,7 +877,7 @@ function finishRace(){mode='finish';
  order.sort((a,b)=>{if(a.finished&&b.finished)return a.finished-b.finished;
   if(a.finished)return-1;if(b.finished)return 1;return b.prog-a.prog});
  $('podTable').innerHTML=order.map((r,i)=>`<tr class="${r.isPlayer?'me':''}"><td>P${i+1}</td><td>#${r.d.num} ${r.d.name}</td><td>${r.finished?fmt(r.finished):'DNF'}</td><td>${fmt(r.best)}</td></tr>`).join('');
- $('podium').style.display='block';$('msg').textContent='FINISH';beep(1046,.4)}
+ $('podium').style.display='block';$('br').style.display='none';$('chips').style.display='none';$('msg').textContent='FINISH';beep(1046,.4)}
 function positionOf(r){return 1+racers.filter(o=>o!==r&&o.prog>r.prog).length}
 
 // ---------- camera / HUD / main loop ----------
@@ -885,7 +885,7 @@ gridPlace();
 const camPos=new THREE.Vector3(0,20,60),camLook=new THREE.Vector3();
 let titleT=0;
 function fmtPos(){const hudVis=mode==='title'?'none':'';
- for(const id of['tl','tr','bl','br','tc','chips'])$(id).style.display=hudVis;$('pos').textContent='P'+positionOf(player);
+ for(const id of['tl','tr','bl','br','tc','chips'])$(id).style.display=(mode==='finish'&&(id==='br'||id==='chips'))?'none':hudVis;$('pos').textContent='P'+positionOf(player);
  $('lap').textContent='LAP '+clamp(player.lap,1,LAPS)+'/'+LAPS;
  $('time').textContent=fmt(Math.max(raceTime,0));$('best').textContent=fmt(player.best);
  const kmh=Math.round(Math.abs(player.speed)*3.6);
@@ -900,8 +900,17 @@ function fmtPos(){const hudVis=mode==='title'?'none':'';
  $('ersRow').textContent='◆'.repeat(player.ers)+'◇'.repeat(Math.max(0,3-player.ers))+' ERS';
  $('sector').textContent='SECTOR '+(1+Math.floor(((player.s%1)+1)%1*3));
  const order=[...racers].sort((a,b)=>b.prog-a.prog),lead=order[0];
- $('gap').textContent=lead===player?'LEADING':'GAP +'+Math.max(0,(lead.prog-player.prog)*trackLen/Math.max(12,Math.abs(player.speed))).toFixed(1)+'s';
- $('board').innerHTML=order.map((r,i)=>{const g=i===0?'LEADER':'+'+Math.max(0,(lead.prog-r.prog)*trackLen/24).toFixed(1);
+ // real interval: raceTime minus when the leader was at this racer's progress
+ for(const r of racers){r.hist=r.hist||[];const h=r.hist;
+  if(!h.length||raceTime-h[h.length-1][1]>=.1)h.push([r.prog,raceTime]);
+  if(h.length>4000)h.splice(0,1000)}
+ const gapSec=r=>{if(r===lead)return 0;const h=lead.hist||[];
+  for(let i=h.length-1;i>0;i--){if(h[i-1][0]<=r.prog&&h[i][0]>=r.prog&&h[i][0]>h[i-1][0]){
+   const f=(r.prog-h[i-1][0])/(h[i][0]-h[i-1][0]);
+   return Math.max(0,raceTime-(h[i-1][1]+f*(h[i][1]-h[i-1][1])))}}
+  return Math.max(0,(lead.prog-r.prog)*trackLen/Math.max(15,Math.abs(r.speed),Math.abs(lead.speed)))};
+ $('gap').textContent=lead===player?'LEADING':'GAP TO LEADER +'+gapSec(player).toFixed(1)+'s';
+ $('board').innerHTML='<div style="opacity:.65;font-size:10px;letter-spacing:1.5px"><span>POS · DRIVER</span><span>GAP</span></div>'+order.map((r,i)=>{const g=i===0?'LEADER':'+'+gapSec(r).toFixed(1)+'s';
   return '<div class="'+(r.isPlayer?'me':'')+'"><span>'+(i+1)+'<span class="dot" style="background:#'+new THREE.Color(r.d.body).getHexString()+'"></span>#'+r.d.num+' '+r.d.name+'</span><span>'+g+'</span></div>'}).join('');
  $('chipDrift').className='chip'+(driftHeat>.1?' on':'');
  $('chipBoost').className='chip'+(player.boost>0?' on':'');
@@ -974,7 +983,7 @@ function chaseCam(dt,still){const fwd=V3(Math.sin(player.heading),0,Math.cos(pla
 // ---------- screenshot staging (?shot=1..4) + QA hooks ----------
 const shot=new URLSearchParams(location.search).get('shot');
 const shotFreeze=!!shot;
-function stage(u,lat,speed,aiSpread){gridPlace();mode='race';raceTime=74.32;
+function stage(u,lat,speed,aiSpread){gridPlace();racers.forEach(r=>r.hist=[]);mode='race';raceTime=74.32;
  $('title').style.display='none';
  player.s=u;player.lat=lat;player.speed=speed;player.prog=u;player.lastS=u;player.lap=2;player.lapStart=38;
  placeOnTrack(player);pVel.set(Math.sin(player.heading)*speed,0,Math.cos(player.heading)*speed);
@@ -985,15 +994,8 @@ function stage(u,lat,speed,aiSpread){gridPlace();mode='race';raceTime=74.32;
  camPos.copy(player.pos).add(V3(-Math.sin(player.heading)*7.4,2.55,-Math.cos(player.heading)*7.4));
  camLook.copy(player.pos).add(V3(Math.sin(player.heading)*10,1.1,Math.cos(player.heading)*10));
  camera.position.copy(camPos);camera.lookAt(camLook)}
-if(shot==='1'){gridPlace();mode='race';$('title').style.display='none';
- $('count').textContent='';setLeds(0x22dd55,.75);
- raceTime=1.84;player.lap=1;player.speed=17.5;player.ers=2;
- racers.forEach((r,i)=>{if(!r.isPlayer)r.speed=16.5+((i*7)%3)});
- const sm1=sampleAt(player.s),side1=V3(sm1.tan.z,0,-sm1.tan.x);
- camPos.copy(player.pos).addScaledVector(sm1.tan,-25).addScaledVector(side1,-7.0);
- camPos.y=player.pos.y+8.2;camera.position.copy(camPos);
- camLook.copy(player.pos).addScaledVector(sm1.tan,15);camLook.y=player.pos.y+.8;
- camera.lookAt(camLook)}
+if(shot==='1'){stage(.966,-.6,27,[0,8,14,20,-9,-16]);player.ers=2;setLeds(0x22dd55,.75);
+ $('msg').textContent='ERS CELLS AHEAD — FINISH STRAIGHT'}
 else if(shot==='2'){stage(.655,-2.6,21,[0,9,17,-8,-16,26]);driftHeat=.72;
  player.heading+=.38;player.grp.rotation.y=player.heading;steerVis=.9;
  const f2=V3(Math.sin(player.heading),0,Math.cos(player.heading)),sd2=V3(f2.z,0,-f2.x);
@@ -1005,8 +1007,12 @@ else if(shot==='2'){stage(.655,-2.6,21,[0,9,17,-8,-16,26]);driftHeat=.72;
  racers.forEach(r=>{if(!r.isPlayer)r.brakeGlow.material.opacity=.7})}
 else if(shot==='3'){stage(.085,1.2,36,[0,14,24,-11,-20,34]);player.boost=1.2;player.ers=2;slip=1;
  player.flame.material.opacity=.8}
-else if(shot==='4'){mode='title';titleT=2.2;gridPlace();
- const c=sampleAt(.985);camPos.set(c.pos.x+19,c.pos.y+6,c.pos.z+17);camera.position.copy(camPos)}
+else if(shot==='4'){stage(.992,.4,24,[0,9,17,25,-8,-15]);
+ const finGap=[0,.17,.52,.87,0,0];
+ racers.forEach((r,i)=>{r.lap=3;r.best=61.248+i*1.37;
+  if(i<4){r.finished=raceTime-finGap[i];r.prog=3+finGap[i]*Math.abs(r.speed)/trackLen}
+  else{r.finished=0;r.prog=3-(i-3)*9/trackLen}});
+ player.prog=3;player.finished=raceTime;finishRace();$('msg').textContent='🏁 FINISH'}
 window.__apex={get mode(){return mode},get player(){return player},racers,startRace,stage,
  get raceTime(){return raceTime},items,trackLen};
 animate();
